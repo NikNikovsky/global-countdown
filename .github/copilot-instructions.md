@@ -1,13 +1,13 @@
 # GitHub Copilot Instructions for Global Countdown
 
 ## Project Overview
-This is a Svelte + Vite application that displays a global New Year countdown for multiple timezones. The app shows real-time countdowns to midnight on December 31st and January 1st.
+This is a Svelte + Vite application that displays a global New Year countdown for multiple timezones. It is active from December 24th through January 15th and shows real-time countdowns to midnight on January 1st.
 
 ## Technology Stack
 - **Frontend Framework**: Svelte 5
 - **Build Tool**: Vite 8
 - **Styling**: Component-scoped CSS with global animations
-- **State Management**: Svelte reactive stores and component state
+- **State Management**: Svelte 5 runes (`$state`, `$derived`, `$effect`) and a centralized tick store
 - **Storage**: Browser localStorage for user preferences
 
 ## Project Structure
@@ -71,12 +71,13 @@ This is a Svelte + Vite application that displays a global New Year countdown fo
 ### Testing Locally
 ```bash
 npm run dev     # Start development server
+npm run check   # Run svelte-check diagnostics
 npm run build   # Build for production
 npm run preview # Preview production build
 ```
 
 ### Deployment
-- Automatic deployment via GitHub Actions on push to main branch
+- Automatic deployment via GitHub Actions on push to the `Default` or `main` branch
 - Builds to `/dist` directory
 - Base path set to `/global-countdown/` for GitHub Pages
 
@@ -114,8 +115,8 @@ Edit `src/lib/timezones.js`:
 4. Use browser DevTools to simulate different timezones
 
 ## Code Style
-- Use Svelte 5 runes syntax where appropriate
-- Prefer reactive statements (`$:`) for derived values
+- Use Svelte 5 runes syntax throughout
+- Prefer `$derived` for derived values and `$effect` for side effects
 - Keep components small and focused
 - Comment complex timezone calculations
 - Use async/await for any future API calls

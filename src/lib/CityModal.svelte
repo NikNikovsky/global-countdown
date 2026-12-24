@@ -1,15 +1,23 @@
 <script>
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { availableTimezones } from './timezones.js';
 
-  export let selectedCities = [];
+  let { selectedCities = [], onAdd, onClose } = $props();
 
-  const dispatch = createEventDispatcher();
-  let searchTerm = '';
+  let searchTerm = $state('');
   let searchInput;
+  let previouslyFocused;
 
   onMount(() => {
+    previouslyFocused = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     searchInput?.focus();
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus?.();
+    };
   });
 
   function handleKeydown(event) {
@@ -19,7 +27,7 @@
     }
     if (event.key !== 'Tab') return;
     const modal = event.currentTarget;
-    const focusable = modal.querySelectorAll('button, input, [tabindex]:not([tabindex="-1"])');
+    const focusable = modal.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])');
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -33,23 +41,22 @@
   }
 
   function handleClose() {
-    dispatch('close');
+    onClose?.();
   }
 
   function handleAddCity(cityObj) {
-    const exists = selectedCities.some(city => city.name === cityObj.name && city.zone === cityObj.zone);
-    if (!exists) {
-      dispatch('add', cityObj);
+    if (!cityIsSelected(cityObj)) {
+      onAdd?.(cityObj);
     }
   }
 
-  $: filteredCities = availableTimezones.filter(tz => 
-    tz.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  $: cityIsSelected = (cityObj) => {
+  function cityIsSelected(cityObj) {
     return selectedCities.some(city => city.name === cityObj.name && city.zone === cityObj.zone);
-  };
+  }
+
+  let filteredCities = $derived(
+    availableTimezones.filter(tz => tz.name.toLowerCase().includes(searchTerm.toLowerCase()))
+  );
 </script>
 
 <div
@@ -58,8 +65,8 @@
   aria-modal="true"
   aria-label="Add a city"
   tabindex="-1"
-  on:click={(e) => e.target === e.currentTarget && handleClose()}
-  on:keydown={handleKeydown}
+  onclick={(e) => e.target === e.currentTarget && handleClose()}
+  onkeydown={handleKeydown}
 >
   <div class="modal-content">
     <div class="modal-header">Add a City</div>
@@ -75,16 +82,15 @@
       {#each filteredCities as city}
         <button
           type="button"
-          class="city-option"
-          class:selected={cityIsSelected(city)}
+          class={['city-option', { selected: cityIsSelected(city) }]}
           disabled={cityIsSelected(city)}
-          on:click={() => handleAddCity(city)}
+          onclick={() => handleAddCity(city)}
         >
           {city.name} {cityIsSelected(city) ? '✓' : ''}
         </button>
       {/each}
     </div>
-    <button class="modal-close" on:click={handleClose}>Close</button>
+    <button class="modal-close" onclick={handleClose}>Close</button>
   </div>
 </div>
 
@@ -139,8 +145,7 @@
   }
 
   .search-input:focus {
-    outline: none;
-    border-color: rgba(255, 255, 255, 0.6);
+    border-color: #FFD700;
     background: rgba(255, 255, 255, 0.15);
   }
 

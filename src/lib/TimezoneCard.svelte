@@ -1,37 +1,29 @@
 <script>
-  import { createEventDispatcher, onMount, onDestroy } from 'svelte';
   import { now } from './tick.js';
-  import { getNextNewYear, formatCountdown, getTimeInTimezone } from './dateUtils.js';
-  import { createConfetti, playChime } from './effects.js';
+  import { getNextNewYear, formatCountdown } from './dateUtils.js';
 
-  export let city;
-  export let isUser;
-  export let confettiShown = new Set();
+  let { city, isUser = false, onRemove, onMidnight } = $props();
 
-  const dispatch = createEventDispatcher();
-  
-  let countdown = { display: '', isCelebrating: false, justHitMidnight: false };
-  let localTimeStr = '';
+  let countdown = $state({ display: '', isCelebrating: false, justHitMidnight: false });
+  let localTimeStr = $state('');
+  let midnightTriggered = false;
+  let lastZone;
 
-  function updateCard() {
-    const newYear = getNextNewYear(city.zone);
+  function updateCard(timestamp, zone) {
+    const newYear = getNextNewYear(zone);
     if (!newYear) return;
 
-    const timeRemaining = newYear.getTime() - $now;
-    countdown = formatCountdown(timeRemaining, city.zone);
+    const timeRemaining = newYear.getTime() - timestamp;
+    countdown = formatCountdown(timeRemaining);
 
-    // Trigger confetti if just hit midnight
-    if (countdown.justHitMidnight && !confettiShown.has(city.zone)) {
-      confettiShown.add(city.zone);
-      confettiShown = confettiShown; // Trigger reactivity
-      createConfetti();
-      playChime();
+    if (countdown.justHitMidnight && !midnightTriggered) {
+      midnightTriggered = true;
+      onMidnight?.(city.name);
     }
 
-    // Update local time
     try {
-      localTimeStr = new Date($now).toLocaleString('en-US', {
-        timeZone: city.zone,
+      localTimeStr = new Date(timestamp).toLocaleString('en-US', {
+        timeZone: zone,
         month: 'short',
         day: 'numeric',
         hour: '2-digit',
@@ -44,36 +36,40 @@
     }
   }
 
-  $: if ($now) updateCard();
-
-  onMount(() => {
-    updateCard();
+  $effect(() => {
+    const timestamp = $now;
+    const zone = city.zone;
+    if (zone !== lastZone) {
+      lastZone = zone;
+      midnightTriggered = false;
+    }
+    updateCard(timestamp, zone);
   });
 
   function handleRemove() {
-    dispatch('remove', city);
+    onRemove?.(city);
   }
 </script>
 
-<div class="timezone-card" class:user-timezone={isUser}>
+<div class={['timezone-card', { 'user-timezone': isUser }]}>
   <div class="timezone-name">
     {city.name}
     {#if isUser}
       <span class="user-badge">YOUR TIMEZONE</span>
     {/if}
   </div>
-  
-  <div class="countdown" class:celebration={countdown.isCelebrating} aria-live="polite" role="timer">
+
+  <div class={['countdown', { celebration: countdown.isCelebrating }]} aria-live="off" role="timer">
     {countdown.display}
     {#if !countdown.isCelebrating}
       <span class="countdown-label">until New Year</span>
     {/if}
   </div>
-  
+
   <div class="local-time">{localTimeStr}</div>
-  
+
   {#if !isUser}
-    <button class="delete-btn" on:click={handleRemove}>🗑️ Remove</button>
+    <button class="delete-btn" onclick={handleRemove}>🗑️ Remove</button>
   {/if}
 </div>
 

@@ -24,11 +24,13 @@ export function setSoundEnabled(enabled) {
 
 export function playChime() {
   if (!isSoundEnabled()) return;
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   try {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return;
     const ctx = new AudioContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
     const notes = [523.25, 659.25, 783.99];
     notes.forEach((freq, i) => {
@@ -82,10 +84,12 @@ export function createConfetti() {
   }
 }
 
-export function showNotificationPopup(cityName) {
+export function showNotificationPopup(message) {
   const popup = document.createElement('div');
   popup.className = 'notification-popup';
-  popup.textContent = `🎉 Happy New Year to ${cityName}! 🎉`;
+  popup.setAttribute('role', 'status');
+  popup.setAttribute('aria-live', 'polite');
+  popup.textContent = message;
   popup.style.position = 'fixed';
   popup.style.top = '20px';
   popup.style.left = '50%';
@@ -112,10 +116,16 @@ export function showNotificationPopup(cityName) {
   }, NOTIFICATION_DISPLAY_DURATION);
 }
 
-export function updateTabTitle(cityName, originalTitle) {
-  document.title = `🎊 Happy New Year to ${cityName}! 🎊`;
-  
-  setTimeout(() => {
+let titleRestoreTimer;
+
+export function updateTabTitle(cityName, originalTitle, count = 1) {
+  document.title = count > 1
+    ? `🎊 Happy New Year to ${count} cities! 🎊`
+    : `🎊 Happy New Year to ${cityName}! 🎊`;
+
+  if (titleRestoreTimer) clearTimeout(titleRestoreTimer);
+  titleRestoreTimer = setTimeout(() => {
     document.title = originalTitle;
+    titleRestoreTimer = null;
   }, TAB_TITLE_DURATION);
 }

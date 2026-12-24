@@ -3,6 +3,7 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches:
+      - Default
       - main
   workflow_dispatch:
 
@@ -32,6 +33,9 @@ jobs:
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
+
+      - name: Check
+        run: npm run check
 
       - name: Build
         run: npm run build

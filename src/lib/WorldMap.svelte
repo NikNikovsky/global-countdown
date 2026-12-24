@@ -1,79 +1,59 @@
 <script>
-  import { onMount, onDestroy } from 'svelte';
   import countries, { VIEW_BOX } from 'world-map-country-shapes';
   import * as ct from 'countries-and-timezones';
+  import { now } from './tick.js';
+  import { getTimeInTimezone } from './dateUtils.js';
 
-  let greenCountries = new Set();
-  let interval;
+  // Simplified markers for Pacific island nations missing from world-map-country-shapes
+  const EXTRA_SHAPES = [
+    { id: 'KI', shape: 'M120 484 h12 v12 h-12 Z' },   // Kiribati (Line Islands, UTC+14)
+    { id: 'WS', shape: 'M38 571 h12 v12 h-12 Z' },    // Samoa (UTC+13)
+    { id: 'TO', shape: 'M21 612 h12 v12 h-12 Z' },    // Tonga (UTC+13)
+    { id: 'TV', shape: 'M1989 542 h12 v12 h-12 Z' }   // Tuvalu (UTC+12)
+  ];
 
-  const offsetFormatters = new Map();
-  const monthFormatters = new Map();
+  let mapCountries = [...countries, ...EXTRA_SHAPES.filter(extra => !countries.some(c => c.id === extra.id))];
 
-  function getFormatter(cache, timeZone, options) {
-    let formatter = cache.get(timeZone);
-    if (!formatter) {
-      formatter = new Intl.DateTimeFormat('en-US', { timeZone, ...options });
-      cache.set(timeZone, formatter);
-    }
-    return formatter;
-  }
+  function getCountryStates(timestamp) {
+    const states = {};
+    const utc = new Date(timestamp);
+    const targetYear = utc.getUTCMonth() === 11 ? utc.getUTCFullYear() + 1 : utc.getUTCFullYear();
 
-  function getOffsetMinutes(timeZone, date) {
-    const parts = getFormatter(offsetFormatters, timeZone, { timeZoneName: 'shortOffset' }).formatToParts(date);
-    const off = parts.find(p => p.type === 'timeZoneName')?.value || '';
-    const m = off.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
-    if (!m) return 0;
-    const sign = m[1] === '+' ? 1 : -1;
-    const hours = parseInt(m[2], 10) || 0;
-    const mins = parseInt(m[3] || '0', 10) || 0;
-    return sign * (hours * 60 + mins);
-  }
-
-  function updateColors() {
-    const now = new Date();
-    const green = new Set();
     for (const country of Object.values(ct.getAllCountries())) {
       const zones = country.timezones || [];
       if (!zones.length) continue;
       try {
-        // Consider the country as having entered the new year once its
-        // easternmost (earliest-celebrating) timezone has left December.
-        let easternmost = zones[0];
-        let maxOffset = getOffsetMinutes(easternmost, now);
-        for (const tz of zones.slice(1)) {
-          const off = getOffsetMinutes(tz, now);
-          if (off > maxOffset) {
-            maxOffset = off;
-            easternmost = tz;
+        let arrived = 0;
+        for (const zone of zones) {
+          const time = getTimeInTimezone(zone, utc);
+          if (time && time.year === targetYear && time.month === 0 && time.day === 1) {
+            arrived++;
           }
         }
-        const month = getFormatter(monthFormatters, easternmost, { month: '2-digit' }).format(now);
-        if (month !== '12') {
-          green.add(country.id);
-        }
+        states[country.id] = arrived === zones.length ? 'green' : arrived > 0 ? 'partial' : 'red';
       } catch {
         // Skip countries with unavailable timezone data
       }
     }
-    greenCountries = green;
+    return states;
   }
 
-  onMount(() => {
-    updateColors();
-    interval = setInterval(updateColors, 30000);
-  });
+  let countryStates = $derived.by(() => getCountryStates($now));
 
-  onDestroy(() => {
-    if (interval) clearInterval(interval);
-  });
+  function fillFor(countryId) {
+    const state = countryStates[countryId];
+    if (state === 'green') return '#2ecc71';
+    if (state === 'partial') return '#f39c12';
+    return '#e74c3c';
+  }
 </script>
 
 <div class="world-map-wrap">
   <svg class="world-map" viewBox={VIEW_BOX} role="img" aria-label="World map showing which countries have reached the new year">
-    {#each countries as c (c.id)}
+    {#each mapCountries as c (c.id)}
       <path
         d={c.shape}
-        fill={greenCountries.has(c.id) ? '#2ecc71' : '#e74c3c'}
+        fill={fillFor(c.id)}
         stroke="rgba(255,255,255,0.4)"
         stroke-width="0.5"
       />
@@ -81,6 +61,7 @@
   </svg>
   <div class="map-legend">
     <span class="legend-item"><span class="swatch green"></span> New year arrived</span>
+    <span class="legend-item"><span class="swatch amber"></span> Partially arrived</span>
     <span class="legend-item"><span class="swatch red"></span> Still waiting</span>
   </div>
 </div>
@@ -99,6 +80,7 @@
   .map-legend {
     display: flex;
     justify-content: center;
+    flex-wrap: wrap;
     gap: 20px;
     margin-top: 10px;
     font-size: 0.9em;
@@ -116,5 +98,6 @@
     display: inline-block;
   }
   .swatch.green { background: #2ecc71; }
+  .swatch.amber { background: #f39c12; }
   .swatch.red { background: #e74c3c; }
 </style>

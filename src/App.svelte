@@ -7,6 +7,7 @@
   import { getSelectedCities, saveSelectedCities, sanitizeCities } from './lib/storage.js';
   import {
     isCountdownSeasonActive,
+    isNewYearMidnightWindow,
     getNextNewYear,
     formatCountdown,
     hasCelebrationEnded,
@@ -16,19 +17,42 @@
   import { createConfetti, showNotificationPopup, updateTabTitle, isSoundEnabled, setSoundEnabled, playChime } from './lib/effects.js';
   import { startTick, stopTick } from './lib/tick.js';
 
-  let showModal = false;
-  let debugMode = false;
-  let soundEnabled = true;
-  let selectedCities = [];
-  let userTimezone = '';
-  let contentType = 'countdown'; // 'countdown', 'goodbye', 'not-active'
-  let countdownData = [];
-  let goodbyeCountdown = '';
-  let citiesInRange = [];
-  let confettiShown = new Set();
+  const MIDNIGHT_CHECK_WINDOW_MS = 10000;
+  const CONFETTI_TRIGGER_SECONDS = 5;
+  const BURST_DEBOUNCE_MS = 300;
+
+  let showModal = $state(false);
+  let debugMode = $state(false);
+  let soundEnabled = $state(true);
+  let selectedCities = $state([]);
+  let userTimezone = $state('');
+  let contentType = $state('countdown'); // 'countdown', 'goodbye', 'not-active'
+  let countdownData = $state({ userCity: undefined, otherCities: [] });
+  let goodbyeCountdown = $state('');
+  let citiesInRange = $state([]);
+  let copied = $state(false);
+  let celebrationAnnouncement = $state('');
+  let addCityButton = $state();
+
   let offScreenNotificationsShown = new Set();
+  let burstCityNames = [];
+  let burstTimer;
+  let copyTimer;
   let originalTitle = '';
   let updateInterval;
+
+  let userCityName = $derived(getFriendlyTimezoneName(userTimezone));
+
+  function parseCitiesParam(param) {
+    // URLSearchParams has already percent-decoded the value once; do not decode again
+    // (malformed escapes would throw and double decoding can smuggle delimiters).
+    const parsed = param.split(',').map(part => {
+      const [name, zone] = part.split('::');
+      if (!name || !zone) return null;
+      return { name, zone };
+    }).filter(Boolean);
+    return sanitizeCities(parsed);
+  }
 
   onMount(() => {
     originalTitle = document.title;
@@ -36,19 +60,10 @@
     debugMode = params.get('debug') === '1' || params.get('debug') === 'true';
 
     const citiesParam = params.get('cities');
-    if (citiesParam) {
-      const parsed = citiesParam.split(',').map(part => {
-        const [name, zone] = part.split('::');
-        if (!name || !zone) return null;
-        return { name, zone };
-      }).filter(Boolean);
-      const sanitized = sanitizeCities(parsed);
-      if (sanitized.length) {
-        selectedCities = sanitized;
-        saveSelectedCities(sanitized);
-      } else {
-        selectedCities = getSelectedCities();
-      }
+    const sharedCities = citiesParam ? parseCitiesParam(citiesParam) : [];
+    if (sharedCities.length) {
+      selectedCities = sharedCities;
+      saveSelectedCities(sharedCities);
     } else {
       selectedCities = getSelectedCities();
     }
@@ -62,18 +77,19 @@
     startTick();
     renderContent();
 
-    if (isCountdownSeasonActive() || debugMode) {
-      updateInterval = setInterval(() => {
-        updateCountdowns();
-      }, 1000);
-    }
+    // Keep running even outside the season so the Dec 24 / Jan 16 boundary
+    // takes effect in long-open tabs without a reload.
+    updateInterval = setInterval(() => {
+      renderContent();
+      checkOffScreenCitiesMidnight();
+    }, 1000);
   });
 
   onDestroy(() => {
     stopTick();
-    if (updateInterval) {
-      clearInterval(updateInterval);
-    }
+    if (updateInterval) clearInterval(updateInterval);
+    if (burstTimer) clearTimeout(burstTimer);
+    if (copyTimer) clearTimeout(copyTimer);
   });
 
   function openCityModal() {
@@ -85,38 +101,64 @@
     setSoundEnabled(soundEnabled);
   }
 
-  function copyShareLink() {
+  async function copyShareLink() {
     const cities = selectedCities.map(c => `${encodeURIComponent(c.name)}::${encodeURIComponent(c.zone)}`).join(',');
     const url = `${window.location.origin}${window.location.pathname}?cities=${cities}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(url).catch(() => {});
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        window.prompt('Copy this link:', url);
+      }
+      copied = true;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => { copied = false; }, 2000);
+    } catch {
+      window.prompt('Copy this link:', url);
     }
   }
 
   function closeCityModal() {
     showModal = false;
+    addCityButton?.focus();
   }
 
-  function handleAddCity(event) {
-    const cityObj = event.detail;
-    const selected = getSelectedCities();
-    const exists = selected.some(city => city.name === cityObj.name && city.zone === cityObj.zone);
+  function handleAddCity(cityObj) {
+    const exists = selectedCities.some(city => city.name === cityObj.name && city.zone === cityObj.zone);
     if (!exists) {
-      selected.push(cityObj);
-      saveSelectedCities(selected);
-      selectedCities = selected;
+      selectedCities = [...selectedCities, cityObj];
+      saveSelectedCities(selectedCities);
       renderContent();
     }
     closeCityModal();
   }
 
-  function handleRemoveCity(event) {
-    const cityObj = event.detail;
-    const selected = getSelectedCities();
-    const filtered = selected.filter(city => !(city.name === cityObj.name && city.zone === cityObj.zone));
-    saveSelectedCities(filtered);
-    selectedCities = filtered;
+  function handleRemoveCity(cityObj) {
+    selectedCities = selectedCities.filter(city => !(city.name === cityObj.name && city.zone === cityObj.zone));
+    saveSelectedCities(selectedCities);
     renderContent();
+  }
+
+  function handleCardMidnight(cityName) {
+    triggerCelebration(cityName);
+  }
+
+  function triggerCelebration(cityName) {
+    if (!burstTimer) {
+      createConfetti();
+      playChime();
+    }
+    burstCityNames.push(cityName);
+    if (burstTimer) clearTimeout(burstTimer);
+    burstTimer = setTimeout(() => {
+      const names = [...new Set(burstCityNames)];
+      const message = `🎉 Happy New Year to ${names.join(', ')}! 🎉`;
+      celebrationAnnouncement = message;
+      showNotificationPopup(message);
+      updateTabTitle(names[0], originalTitle, names.length);
+      burstCityNames = [];
+      burstTimer = null;
+    }, BURST_DEBOUNCE_MS);
   }
 
   function renderContent() {
@@ -126,61 +168,44 @@
     }
 
     if (hasCelebrationEnded()) {
-      const cities = getCitiesInRange();
-      
+      contentType = 'goodbye';
+      const nextDec31 = getNextDec31();
+      if (nextDec31) {
+        goodbyeCountdown = formatCountdown(nextDec31.getTime() - Date.now()).display;
+      }
+
+      const cities = getCitiesInRange(selectedCities);
       if (cities.length === 0) {
-        contentType = 'goodbye';
-        const nextDec31 = getNextDec31();
-        if (nextDec31) {
-          const now = Date.now();
-          const timeRemaining = nextDec31.getTime() - now;
-          const countdown = formatCountdown(timeRemaining, userTimezone);
-          goodbyeCountdown = countdown.display;
-        }
-        
-        // Show user's timezone card
         citiesInRange = [{
           name: getFriendlyTimezoneName(userTimezone),
           zone: userTimezone,
           isUser: true
         }];
       } else {
-        contentType = 'goodbye';
-        const nextDec31 = getNextDec31();
-        if (nextDec31) {
-          const now = Date.now();
-          const timeRemaining = nextDec31.getTime() - now;
-          const countdown = formatCountdown(timeRemaining, userTimezone);
-          goodbyeCountdown = countdown.display;
-        }
         citiesInRange = cities.map(c => ({ ...c, isUser: false }));
       }
     } else {
       contentType = 'countdown';
       const now = Date.now();
-      
+
       // Sort: user timezone first, then by time to New Year
       const sorted = [...selectedCities].sort((a, b) => {
         const aIsUser = a.zone === userTimezone;
         const bIsUser = b.zone === userTimezone;
-        
+
         if (aIsUser && !bIsUser) return -1;
         if (!aIsUser && bIsUser) return 1;
-        
+
         const aNewYear = getNextNewYear(a.zone);
         const bNewYear = getNextNewYear(b.zone);
-        
         if (!aNewYear || !bNewYear) return 0;
-        
-        const aTime = aNewYear.getTime() - now;
-        const bTime = bNewYear.getTime() - now;
-        
-        return aTime - bTime;
+
+        return aNewYear.getTime() - bNewYear.getTime();
       });
-      
+
       const userCities = sorted.filter(c => c.zone === userTimezone);
       const otherCities = sorted.filter(c => c.zone !== userTimezone);
-      
+
       countdownData = {
         userCity: userCities[0],
         otherCities: [...userCities.slice(1), ...otherCities]
@@ -188,51 +213,33 @@
     }
   }
 
-  function updateCountdowns() {
-    // Check for timezone changes
-    renderContent();
-    
-    // Check off-screen cities for midnight
-    checkOffScreenCitiesMidnight();
-  }
-
   function checkOffScreenCitiesMidnight() {
-    if (!isCountdownSeasonActive()) return;
-    
-    const now = Date.now();
-    const MIDNIGHT_CHECK_WINDOW_MS = 10000;
-    const CONFETTI_TRIGGER_SECONDS = 5;
-    
-    availableTimezones.forEach(tz => {
-      const timezone = tz.zone;
-      const cityName = tz.name;
-      
-      if (selectedCities.some(c => c.zone === timezone)) return;
-      if (offScreenNotificationsShown.has(timezone)) return;
-      
-      const newYear = getNextNewYear(timezone);
-      if (!newYear) return;
-      
-      const timeRemaining = newYear.getTime() - now;
-      
-      if (timeRemaining > MIDNIGHT_CHECK_WINDOW_MS || timeRemaining < -(CONFETTI_TRIGGER_SECONDS * 1000)) return;
-      
-      const countdown = formatCountdown(timeRemaining, timezone);
-      
-      if (countdown.justHitMidnight) {
-        offScreenNotificationsShown.add(timezone);
-        createConfetti();
-        playChime();
-        updateTabTitle(cityName, originalTitle);
-        showNotificationPopup(cityName);
-      }
-    });
-  }
+    if (!debugMode && !isCountdownSeasonActive()) return;
 
-  $: userCityName = getFriendlyTimezoneName(userTimezone);
+    const now = Date.now();
+    if (!isNewYearMidnightWindow(now)) return;
+
+    for (const tz of availableTimezones) {
+      if (selectedCities.some(c => c.zone === tz.zone)) continue;
+      if (offScreenNotificationsShown.has(tz.zone)) continue;
+
+      const newYear = getNextNewYear(tz.zone);
+      if (!newYear) continue;
+
+      const timeRemaining = newYear.getTime() - now;
+      if (timeRemaining > MIDNIGHT_CHECK_WINDOW_MS ||
+          timeRemaining < -(CONFETTI_TRIGGER_SECONDS * 1000)) continue;
+
+      if (formatCountdown(timeRemaining).justHitMidnight) {
+        offScreenNotificationsShown.add(tz.zone);
+        triggerCelebration(tz.name);
+      }
+    }
+  }
 </script>
 
 <div class="confetti-container" id="confettiContainer"></div>
+<div class="sr-only" role="status" aria-live="polite">{celebrationAnnouncement}</div>
 
 <div class="container">
   <header>
@@ -244,7 +251,9 @@
     {/if}
   </header>
 
-  <WorldMap />
+  {#if contentType !== 'not-active'}
+    <WorldMap />
+  {/if}
 
   {#if contentType === 'not-active'}
     <div class="message">
@@ -253,11 +262,11 @@
     </div>
   {:else if contentType === 'goodbye'}
     <div class="controls">
-      <button class="add-city-btn" on:click={openCityModal}>➕ Add City</button>
-      <button class="add-city-btn" on:click={copyShareLink}>🔗 Copy link</button>
-      <button class="add-city-btn" on:click={toggleSound}>{soundEnabled ? '🔊 Sound on' : '🔇 Sound off'}</button>
+      <button class="add-city-btn" bind:this={addCityButton} onclick={openCityModal}>➕ Add City</button>
+      <button class="add-city-btn" onclick={copyShareLink}>🔗 Copy link</button>
+      <button class="add-city-btn" aria-pressed={soundEnabled} onclick={toggleSound}>{soundEnabled ? '🔊 Sound on' : '🔇 Sound off'}</button>
     </div>
-    
+
     <div class="message">
       <p>👋 See you next year!</p>
       {#if goodbyeCountdown}
@@ -265,36 +274,37 @@
         <p class="hint">until the next New Year's Eve</p>
       {/if}
     </div>
-    
+
     {#if citiesInRange.length > 0}
       <div class="other-timezones-label goodbye-label">
         {citiesInRange.length === 1 && citiesInRange[0].isUser ? 'Your Location' : 'Cities Still Celebrating or Waiting'}
       </div>
       <div class="timezone-list">
-        {#each citiesInRange as city}
-          <TimezoneCard 
-            city={city} 
+        {#each citiesInRange as city (city.name + '::' + city.zone)}
+          <TimezoneCard
+            city={city}
             isUser={city.isUser}
-            on:remove={handleRemoveCity}
-            bind:confettiShown
+            onMidnight={handleCardMidnight}
           />
         {/each}
       </div>
     {/if}
   {:else}
     <div class="controls">
-      <button class="add-city-btn" on:click={openCityModal}>➕ Add City</button>
-      <button class="add-city-btn" on:click={copyShareLink}>🔗 Copy link</button>
-      <button class="add-city-btn" on:click={toggleSound}>{soundEnabled ? '🔊 Sound on' : '🔇 Sound off'}</button>
+      <button class="add-city-btn" bind:this={addCityButton} onclick={openCityModal}>➕ Add City</button>
+      <button class="add-city-btn" onclick={copyShareLink}>
+        🔗 {copied ? 'Copied!' : 'Copy link'}
+        <span class="sr-only" aria-live="polite">{copied ? 'Share link copied' : ''}</span>
+      </button>
+      <button class="add-city-btn" aria-pressed={soundEnabled} onclick={toggleSound}>{soundEnabled ? '🔊 Sound on' : '🔇 Sound off'}</button>
     </div>
 
     {#if countdownData.userCity}
       <div class="user-timezone-section">
-        <TimezoneCard 
-          city={countdownData.userCity} 
+        <TimezoneCard
+          city={countdownData.userCity}
           isUser={true}
-          on:remove={handleRemoveCity}
-          bind:confettiShown
+          onMidnight={handleCardMidnight}
         />
       </div>
     {/if}
@@ -302,12 +312,12 @@
     {#if countdownData.otherCities && countdownData.otherCities.length > 0}
       <div class="other-timezones-label">Other Locations</div>
       <div class="timezone-list">
-        {#each countdownData.otherCities as city}
-          <TimezoneCard 
-            city={city} 
+        {#each countdownData.otherCities as city (city.name + '::' + city.zone)}
+          <TimezoneCard
+            city={city}
             isUser={false}
-            on:remove={handleRemoveCity}
-            bind:confettiShown
+            onRemove={handleRemoveCity}
+            onMidnight={handleCardMidnight}
           />
         {/each}
       </div>
@@ -316,10 +326,10 @@
 </div>
 
 {#if showModal}
-  <CityModal 
-    selectedCities={selectedCities}
-    on:add={handleAddCity}
-    on:close={closeCityModal}
+  <CityModal
+    {selectedCities}
+    onAdd={handleAddCity}
+    onClose={closeCityModal}
   />
 {/if}
 
@@ -338,6 +348,20 @@
     color: #fff;
     min-height: 100vh;
     padding: 20px;
+  }
+
+  :global(:focus-visible) {
+    outline: 3px solid #FFD700;
+    outline-offset: 3px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .container {
