@@ -4,12 +4,12 @@
   import CityModal from './lib/CityModal.svelte';
   import WorldMap from './lib/WorldMap.svelte';
   import { availableTimezones, getUserTimezone, getFriendlyTimezoneName } from './lib/timezones.js';
-  import { getSelectedCities, saveSelectedCities } from './lib/storage.js';
-  import { 
-    isDecember31stOrJanuary1st, 
+  import { getSelectedCities, saveSelectedCities, sanitizeCities } from './lib/storage.js';
+  import {
+    isCountdownSeasonActive,
     getNextNewYear,
     formatCountdown,
-    userTimezonePassedNoon,
+    hasCelebrationEnded,
     getCitiesInRange,
     getNextDec31
   } from './lib/dateUtils.js';
@@ -40,11 +40,12 @@
       const parsed = citiesParam.split(',').map(part => {
         const [name, zone] = part.split('::');
         if (!name || !zone) return null;
-        return { name: decodeURIComponent(name), zone: decodeURIComponent(zone) };
+        return { name, zone };
       }).filter(Boolean);
-      if (parsed.length) {
-        selectedCities = parsed;
-        saveSelectedCities(parsed);
+      const sanitized = sanitizeCities(parsed);
+      if (sanitized.length) {
+        selectedCities = sanitized;
+        saveSelectedCities(sanitized);
       } else {
         selectedCities = getSelectedCities();
       }
@@ -61,7 +62,7 @@
     startTick();
     renderContent();
 
-    if (isDecember31stOrJanuary1st() || debugMode) {
+    if (isCountdownSeasonActive() || debugMode) {
       updateInterval = setInterval(() => {
         updateCountdowns();
       }, 1000);
@@ -119,12 +120,12 @@
   }
 
   function renderContent() {
-    if (!debugMode && !isDecember31stOrJanuary1st()) {
+    if (!debugMode && !isCountdownSeasonActive()) {
       contentType = 'not-active';
       return;
     }
 
-    if (userTimezonePassedNoon()) {
+    if (hasCelebrationEnded()) {
       const cities = getCitiesInRange();
       
       if (cities.length === 0) {
@@ -196,7 +197,7 @@
   }
 
   function checkOffScreenCitiesMidnight() {
-    if (!isDecember31stOrJanuary1st()) return;
+    if (!isCountdownSeasonActive()) return;
     
     const now = Date.now();
     const MIDNIGHT_CHECK_WINDOW_MS = 10000;
@@ -247,8 +248,8 @@
 
   {#if contentType === 'not-active'}
     <div class="message">
-      <p>🗓️ The Global New Year Countdown is only available on December 31st and January 1st.</p>
-      <p style="margin-top: 20px; font-size: 0.8em;">Come back during the New Year celebration!</p>
+      <p>🗓️ The Global New Year Countdown is only available from December 24th to January 15th.</p>
+      <p class="hint">Come back during the New Year celebration!</p>
     </div>
   {:else if contentType === 'goodbye'}
     <div class="controls">
@@ -260,14 +261,14 @@
     <div class="message">
       <p>👋 See you next year!</p>
       {#if goodbyeCountdown}
-        <div class="countdown" style="margin-top: 20px;">{goodbyeCountdown}</div>
-        <p style="margin-top: 10px; font-size: 0.8em;">until the next New Year's Eve</p>
+        <div class="countdown goodbye-countdown">{goodbyeCountdown}</div>
+        <p class="hint">until the next New Year's Eve</p>
       {/if}
     </div>
     
     {#if citiesInRange.length > 0}
-      <div class="other-timezones-label" style="margin-top: 30px;">
-        {citiesInRange.length === 1 && citiesInRange[0].isUser ? 'Your Location' : 'Cities Still Celebrating'}
+      <div class="other-timezones-label goodbye-label">
+        {citiesInRange.length === 1 && citiesInRange[0].isUser ? 'Your Location' : 'Cities Still Celebrating or Waiting'}
       </div>
       <div class="timezone-list">
         {#each citiesInRange as city}
@@ -405,6 +406,19 @@
     text-align: center;
     margin: 15px 0;
     font-family: 'Courier New', monospace;
+  }
+
+  .goodbye-countdown {
+    margin-top: 20px;
+  }
+
+  .hint {
+    margin-top: 10px;
+    font-size: 0.8em;
+  }
+
+  .goodbye-label {
+    margin-top: 30px;
   }
 
   .user-timezone-section {

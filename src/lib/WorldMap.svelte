@@ -6,11 +6,20 @@
   let greenCountries = new Set();
   let interval;
 
+  const offsetFormatters = new Map();
+  const monthFormatters = new Map();
+
+  function getFormatter(cache, timeZone, options) {
+    let formatter = cache.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-US', { timeZone, ...options });
+      cache.set(timeZone, formatter);
+    }
+    return formatter;
+  }
+
   function getOffsetMinutes(timeZone, date) {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      timeZoneName: 'shortOffset'
-    }).formatToParts(date);
+    const parts = getFormatter(offsetFormatters, timeZone, { timeZoneName: 'shortOffset' }).formatToParts(date);
     const off = parts.find(p => p.type === 'timeZoneName')?.value || '';
     const m = off.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
     if (!m) return 0;
@@ -26,20 +35,24 @@
     for (const country of Object.values(ct.getAllCountries())) {
       const zones = country.timezones || [];
       if (!zones.length) continue;
-      // Consider the country as having entered the new year once its
-      // easternmost (earliest-celebrating) timezone has left December.
-      let easternmost = zones[0];
-      let maxOffset = getOffsetMinutes(easternmost, now);
-      for (const tz of zones.slice(1)) {
-        const off = getOffsetMinutes(tz, now);
-        if (off > maxOffset) {
-          maxOffset = off;
-          easternmost = tz;
+      try {
+        // Consider the country as having entered the new year once its
+        // easternmost (earliest-celebrating) timezone has left December.
+        let easternmost = zones[0];
+        let maxOffset = getOffsetMinutes(easternmost, now);
+        for (const tz of zones.slice(1)) {
+          const off = getOffsetMinutes(tz, now);
+          if (off > maxOffset) {
+            maxOffset = off;
+            easternmost = tz;
+          }
         }
-      }
-      const month = new Intl.DateTimeFormat('en-US', { timeZone: easternmost, month: '2-digit' }).format(now);
-      if (month !== '12') {
-        green.add(country.id);
+        const month = getFormatter(monthFormatters, easternmost, { month: '2-digit' }).format(now);
+        if (month !== '12') {
+          green.add(country.id);
+        }
+      } catch {
+        // Skip countries with unavailable timezone data
       }
     }
     greenCountries = green;

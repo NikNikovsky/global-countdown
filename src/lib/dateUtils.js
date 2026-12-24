@@ -4,34 +4,19 @@ import { getSelectedCities } from './storage.js';
 const CELEBRATION_DURATION_MINUTES = 10;
 const CONFETTI_TRIGGER_SECONDS = 5;
 const DATE_CHECK_CACHE_DURATION = 60000; // 1 minute
+const SEASON_START_MONTH = 11; // December (0-indexed)
+const SEASON_START_DAY = 24;
+const SEASON_END_MONTH = 0; // January
+const SEASON_END_DAY = 15;
 
-let cachedIsNYEorNYD = null;
+let cachedSeasonActive = null;
 let lastDateCheckTime = 0;
+const formatterCache = new Map();
 
-export function isDecember31stOrJanuary1st() {
-  const now = Date.now();
-  const cacheExpired = now - lastDateCheckTime >= DATE_CHECK_CACHE_DURATION;
-  
-  if (cachedIsNYEorNYD !== null && !cacheExpired) {
-    return cachedIsNYEorNYD;
-  }
-  
-  const date = new Date();
-  const month = date.getMonth(); // 0-indexed
-  const day = date.getDate();
-  
-  // December is month 11, January is month 0
-  const isNYEorNYD = (month === 11 && day === 31) || (month === 0 && day === 1);
-  
-  cachedIsNYEorNYD = isNYEorNYD;
-  lastDateCheckTime = now;
-  
-  return cachedIsNYEorNYD;
-}
-
-export function getTimeInTimezone(timezone) {
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
+function getTimeFormatter(timezone) {
+  let formatter = formatterCache.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
       year: 'numeric',
       month: '2-digit',
@@ -39,17 +24,48 @@ export function getTimeInTimezone(timezone) {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false
+      hourCycle: 'h23'
     });
-    
-    const parts = formatter.formatToParts(new Date());
+    formatterCache.set(timezone, formatter);
+  }
+  return formatter;
+}
+
+function getMinutesSinceMidnight(time) {
+  return time.getHours() * 60 + time.getMinutes();
+}
+
+export function isCountdownSeasonActive() {
+  const now = Date.now();
+  const cacheExpired = now - lastDateCheckTime >= DATE_CHECK_CACHE_DURATION;
+
+  if (cachedSeasonActive !== null && !cacheExpired) {
+    return cachedSeasonActive;
+  }
+
+  const date = getTimeInTimezone(getUserTimezone());
+  const month = date ? date.getMonth() : new Date().getMonth();
+  const day = date ? date.getDate() : new Date().getDate();
+
+  // Active from December 24 through January 15 (inclusive) in the user's timezone
+  cachedSeasonActive =
+    (month === SEASON_START_MONTH && day >= SEASON_START_DAY) ||
+    (month === SEASON_END_MONTH && day <= SEASON_END_DAY);
+  lastDateCheckTime = now;
+
+  return cachedSeasonActive;
+}
+
+export function getTimeInTimezone(timezone, date = new Date()) {
+  try {
+    const parts = getTimeFormatter(timezone).formatToParts(date);
     const year = parseInt(parts.find(p => p.type === 'year').value);
     const month = parseInt(parts.find(p => p.type === 'month').value) - 1; // 0-indexed
     const day = parseInt(parts.find(p => p.type === 'day').value);
     const hour = parseInt(parts.find(p => p.type === 'hour').value);
     const minute = parseInt(parts.find(p => p.type === 'minute').value);
     const second = parseInt(parts.find(p => p.type === 'second').value);
-    
+
     return new Date(year, month, day, hour, minute, second);
   } catch (e) {
     console.error('Error getting time in timezone:', e);
@@ -82,26 +98,15 @@ export function getNextNewYear(timezone) {
   }
   
   // Find the exact UTC moment when it's midnight in the target timezone
+  const formatter = getTimeFormatter(timezone);
   for (let i = -12; i <= 14; i++) {
     const testTime = new Date(Date.UTC(newYearYear, 0, 1, -i, 0, 0));
-    
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    });
-    
     const parts = formatter.formatToParts(testTime);
     const testYear = parseInt(parts.find(p => p.type === 'year').value);
     const testMonth = parseInt(parts.find(p => p.type === 'month').value) - 1;
     const testDay = parseInt(parts.find(p => p.type === 'day').value);
     const testHour = parseInt(parts.find(p => p.type === 'hour').value);
-    
+
     if ((testHour === 0 || testHour === 24) && testMonth === 0 && testDay === 1 && testYear === newYearYear) {
       return testTime;
     }
@@ -137,35 +142,35 @@ export function formatCountdown(milliseconds, timezone) {
   return { display: parts.join(' '), isCelebrating: false, justHitMidnight: false };
 }
 
-export function userTimezonePassedNoon() {
-  const userTimezone = getUserTimezone();
-  const userTime = getTimeInTimezone(userTimezone);
+export function hasCelebrationEnded() {
+  const userTime = getTimeInTimezone(getUserTimezone());
   if (!userTime) return false;
-  
+
   const month = userTime.getMonth();
-  const date = userTime.getDate();
-  const hours = userTime.getHours();
-  
-  return month === 0 && date === 1 && hours >= 12;
+  const day = userTime.getDate();
+
+  // Once the New Year celebration window has passed in the user's timezone,
+  // switch to the "see you next year" view for the rest of the season.
+  return month === 0 && (day > 1 || (day === 1 && getMinutesSinceMidnight(userTime) > CELEBRATION_DURATION_MINUTES));
 }
 
 export function getCitiesInRange() {
   const selectedCities = getSelectedCities();
   const citiesInRange = [];
-  
+
   for (const city of selectedCities) {
     const cityTime = getTimeInTimezone(city.zone);
     if (!cityTime) continue;
-    
+
     const month = cityTime.getMonth();
-    const date = cityTime.getDate();
-    const hours = cityTime.getHours();
-    
-    if (month === 0 && date === 1 && hours < 12) {
+    const day = cityTime.getDate();
+
+    // Cities that are still on Dec 31 or within the Jan 1 celebration window
+    if ((month === 11 && day === 31) || (month === 0 && day === 1 && getMinutesSinceMidnight(cityTime) <= CELEBRATION_DURATION_MINUTES)) {
       citiesInRange.push(city);
     }
   }
-  
+
   return citiesInRange;
 }
 
@@ -173,30 +178,17 @@ export function getNextDec31() {
   const userTz = getUserTimezone();
   const now = getTimeInTimezone(userTz);
   if (!now) return null;
-  
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const date = now.getDate();
-  
-  let targetYear = year;
-  if (month !== 0 || date !== 1) {
-    if (month === 11 && date === 31) {
-      targetYear = year + 1;
-    }
-  }
-  
+
+  const targetYear = now.getMonth() === 11 && now.getDate() === 31 ? now.getFullYear() + 1 : now.getFullYear();
+
   for (let i = -12; i <= 14; i++) {
     const testTime = new Date(Date.UTC(targetYear, 11, 31, -i, 0, 0));
-    const testTimeInTz = new Date(testTime.toLocaleString('en-US', { timeZone: userTz }));
-    const testHour = testTimeInTz.getHours();
-    const testMonth = testTimeInTz.getMonth();
-    const testDay = testTimeInTz.getDate();
-    const testYear = testTimeInTz.getFullYear();
-    
-    if (testHour === 0 && testMonth === 11 && testDay === 31 && testYear === targetYear) {
+    const testTimeInTz = getTimeInTimezone(userTz, testTime);
+    if (testTimeInTz && testTimeInTz.getHours() === 0 && testTimeInTz.getMonth() === 11 &&
+        testTimeInTz.getDate() === 31 && testTimeInTz.getFullYear() === targetYear) {
       return testTime;
     }
   }
-  
+
   return new Date(Date.UTC(targetYear, 11, 31, 0, 0, 0));
 }

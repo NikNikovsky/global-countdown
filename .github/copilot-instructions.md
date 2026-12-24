@@ -5,7 +5,7 @@ This is a Svelte + Vite application that displays a global New Year countdown fo
 
 ## Technology Stack
 - **Frontend Framework**: Svelte 5
-- **Build Tool**: Vite 7
+- **Build Tool**: Vite 8
 - **Styling**: Component-scoped CSS with global animations
 - **State Management**: Svelte reactive stores and component state
 - **Storage**: Browser localStorage for user preferences
@@ -20,6 +20,8 @@ This is a Svelte + Vite application that displays a global New Year countdown fo
 │   └── lib/
 │       ├── TimezoneCard.svelte   # Individual timezone card component
 │       ├── CityModal.svelte      # City selection modal component
+│       ├── WorldMap.svelte       # World map component
+│       ├── tick.js               # Centralized 1-second tick store
 │       ├── timezones.js          # Timezone data and utilities
 │       ├── storage.js            # LocalStorage utilities
 │       ├── dateUtils.js          # Date/time calculation utilities
@@ -39,7 +41,7 @@ This is a Svelte + Vite application that displays a global New Year countdown fo
 
 ### Date/Time Handling
 - All timezone calculations use `Intl.DateTimeFormat` API for accuracy
-- New Year detection happens only on December 31st and January 1st
+- The app is active from December 24th through January 15th in the user's timezone
 - Celebration mode lasts 10 minutes after midnight
 - Confetti triggers within 5 seconds of midnight
 
@@ -84,7 +86,8 @@ npm run preview # Preview production build
 Edit `src/lib/dateUtils.js`:
 - `getNextNewYear()` - Calculates next midnight in timezone
 - `formatCountdown()` - Formats time remaining
-- `isDecember31stOrJanuary1st()` - Date check
+- `isCountdownSeasonActive()` - Active season check (Dec 24 – Jan 15)
+- `hasCelebrationEnded()` - Post-celebration "see you next year" check
 
 ### Changing Visual Effects
 Edit `src/lib/effects.js`:
@@ -97,7 +100,7 @@ Edit `src/lib/timezones.js`:
 - Add to `availableTimezones` array with format: `{ name: 'City', zone: 'Continent/City' }`
 
 ## Important Notes
-- The app only displays content on Dec 31 and Jan 1
+- The app only displays content from Dec 24 through Jan 15
 - User's timezone is auto-detected and highlighted
 - localStorage preserves user's city selections
 - Confetti and notifications trigger only once per timezone per session

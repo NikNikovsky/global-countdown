@@ -10,7 +10,7 @@ A global New Year's countdown timer built with Svelte + Vite that shows real-tim
 - 🎨 **Modern UI**: Built with Svelte for reactive, component-based architecture
 - 🗺️ **World Map**: Live world map coloring countries green once their new year has arrived
 - 🐞 **Debug Mode**: Append `?debug=1` to the URL to preview the countdown outside Dec 31/Jan 1
-- 📅 **Date-Specific**: Only active on December 31st and January 1st
+- 📅 **Seasonal**: Active from December 24th through January 15th
 - ⏱️ **Real-Time**: Updates every second with live countdowns
 - 🎊 **Celebration Mode**: Shows special message and confetti when midnight arrives
 - 💾 **Persistent**: Remembers your selected cities via localStorage
@@ -32,7 +32,7 @@ Visit the live countdown at: [https://niknikovsky.github.io/global-countdown/](h
 
 ### Prerequisites
 
-- Node.js 20 or higher
+- Node.js 22 LTS or higher
 - npm (comes with Node.js)
 
 ### Setup
@@ -53,7 +53,7 @@ The app will be available at `http://localhost:5173`
 
 ### Debug Mode
 
-Append `?debug=1` to the URL (e.g. `http://localhost:5173/?debug=1`) to bypass the December 31/January 1 date gate and preview the countdown, cards, and world map on any date.
+Append `?debug=1` to the URL (e.g. `http://localhost:5173/?debug=1`) to bypass the December 24–January 15 date gate and preview the countdown, cards, and world map on any date.
 ### Build
 
 ```bash
@@ -97,7 +97,7 @@ The application:
 2. Calculates the exact moment of midnight (00:00:00) on January 1st for each timezone
 3. Displays real-time countdowns showing days, hours, minutes, and seconds remaining
 4. Shows celebration messages and confetti when New Year arrives in each timezone
-5. Only displays content on December 31st and January 1st (shows a notice on other dates)
+5. Only displays content from December 24th through January 15th (shows a notice on other dates)
 6. Allows you to add/remove cities and saves your preferences
 
 ## Cities Included

@@ -29,15 +29,19 @@
     }
 
     // Update local time
-    localTimeStr = new Date($now).toLocaleString('en-US', {
-      timeZone: city.zone,
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true
-    });
+    try {
+      localTimeStr = new Date($now).toLocaleString('en-US', {
+        timeZone: city.zone,
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true
+      });
+    } catch {
+      localTimeStr = '';
+    }
   }
 
   $: if ($now) updateCard();
